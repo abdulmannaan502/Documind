@@ -2,3 +2,30 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 pydantic==2.10.4
 pydantic-settings==2.7.1
+sqlalchemy==2.0.36
+psycopg2-binary==2.9.12
+python-multipart==0.0.20
+pymupdf==1.25.1
+python-docx==1.1.2
+alembic==1.19.1
+
+# CPU-only torch build — sentence-transformers depends on torch, and the
+# default PyPI wheel pulls in CUDA libraries (multiple GB) that a normal
+# CPU-only dev/deploy box neither needs nor can use. This index is
+# PyTorch's own CPU-only wheel repository.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.13.0+cpu
+sentence-transformers==6.0.0
+qdrant-client==1.12.2
+
+# Cloud LLM provider for grounded answer generation (Phase 6) — the
+# provider .env.example has documented since Phase 1's "future phases"
+# placeholder (LLM_PROVIDER=openai).
+openai==3.3.1
+
+# Authentication (Phase 8) — Argon2id password hashing (OWASP's current
+# recommendation) via passlib's uniform hashing API, and PyJWT for access
+# tokens. No web framework auth extras (no OAuth/social login deps).
+passlib[argon2]==1.7.4
+argon2-cffi==23.1.0
+pyjwt==2.10.1

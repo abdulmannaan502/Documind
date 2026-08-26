@@ -1,4 +1,4 @@
-"""Smoke tests for the health endpoint."""
+"""Smoke tests for the health endpoints (no database dependency)."""
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -6,13 +6,20 @@ from app.main import app
 client = TestClient(app)
 
 
-def test_health_returns_200():
-    response = client.get("/health")
+def test_v1_health_returns_200():
+    response = client.get("/api/v1/health")
     assert response.status_code == 200
 
 
-def test_health_returns_healthy_status():
+def test_v1_health_returns_healthy_status():
+    response = client.get("/api/v1/health")
+    assert response.json() == {"status": "healthy"}
+
+
+def test_legacy_health_still_works():
+    """Phase 0's unversioned /health endpoint must keep working."""
     response = client.get("/health")
+    assert response.status_code == 200
     assert response.json() == {"status": "healthy"}
 
 

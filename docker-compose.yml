@@ -39,6 +39,14 @@ services:
       - "${QDRANT_GRPC_PORT:-6334}:6334"
     volumes:
       - qdrant_data:/qdrant/storage
+    healthcheck:
+      # The qdrant image ships neither curl nor wget — a bare TCP check
+      # via bash's /dev/tcp is the simplest thing that actually works here.
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   backend:
     build:
@@ -46,24 +54,73 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      ENVIRONMENT: ${ENVIRONMENT:-development}
+      APP_ENV: ${APP_ENV:-development}
+      DEBUG: ${DEBUG:-true}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-documind}:${POSTGRES_PASSWORD:-documind}@postgres:5432/${POSTGRES_DB:-documind}
       REDIS_URL: redis://redis:6379/0
       QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-documind_chunks}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      DOCUMENT_STORAGE_PATH: /app/storage/documents
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-25}
+      CHUNK_SIZE: ${CHUNK_SIZE:-1000}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-150}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
+      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
+      EMBEDDING_NORMALIZE: ${EMBEDDING_NORMALIZE:-true}
+      DENSE_TOP_K: ${DENSE_TOP_K:-20}
+      LEXICAL_TOP_K: ${LEXICAL_TOP_K:-20}
+      DEFAULT_SEARCH_TOP_K: ${DEFAULT_SEARCH_TOP_K:-10}
+      MAX_SEARCH_TOP_K: ${MAX_SEARCH_TOP_K:-100}
+      RRF_K: ${RRF_K:-60}
+      SEARCH_LANGUAGE: ${SEARCH_LANGUAGE:-english}
+      RERANKER_MODEL: ${RERANKER_MODEL:-BAAI/bge-reranker-base}
+      RERANKER_DEVICE: ${RERANKER_DEVICE:-cpu}
+      RERANKER_BATCH_SIZE: ${RERANKER_BATCH_SIZE:-16}
+      RERANK_CANDIDATE_K: ${RERANK_CANDIDATE_K:-20}
+      DEFAULT_RERANKED_TOP_K: ${DEFAULT_RERANKED_TOP_K:-5}
+      RERANKER_ENABLED: ${RERANKER_ENABLED:-true}
+      GENERATION_ENABLED: ${GENERATION_ENABLED:-true}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      GENERATION_MODEL: ${GENERATION_MODEL:-gpt-4o-mini}
+      GENERATION_TEMPERATURE: ${GENERATION_TEMPERATURE:-0.0}
+      GENERATION_MAX_TOKENS: ${GENERATION_MAX_TOKENS:-1000}
+      GENERATION_TIMEOUT_SECONDS: ${GENERATION_TIMEOUT_SECONDS:-30}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GENERATION_CONTEXT_K: ${GENERATION_CONTEXT_K:-5}
+      MAX_CONTEXT_CHARS: ${MAX_CONTEXT_CHARS:-6000}
+      MAX_CONCURRENT_EMBEDDING_REQUESTS: ${MAX_CONCURRENT_EMBEDDING_REQUESTS:-4}
+      MAX_CONCURRENT_RERANK_REQUESTS: ${MAX_CONCURRENT_RERANK_REQUESTS:-2}
+      MAX_CONCURRENT_GENERATION_REQUESTS: ${MAX_CONCURRENT_GENERATION_REQUESTS:-5}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-insecure-development-secret-change-me}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      MIN_PASSWORD_LENGTH: ${MIN_PASSWORD_LENGTH:-8}
+      AUTH_RATE_LIMIT_MAX_ATTEMPTS: ${AUTH_RATE_LIMIT_MAX_ATTEMPTS:-10}
+      AUTH_RATE_LIMIT_WINDOW_SECONDS: ${AUTH_RATE_LIMIT_WINDOW_SECONDS:-60}
+      # Sentence-transformers/Hugging Face cache — see the hf_cache volume
+      # below; keeping this inside the container's home dir is what
+      # persists downloaded model weights across restarts.
+      HF_HOME: /home/appuser/.cache/huggingface
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:
       - ./backend/app:/app/app
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      - document_storage:/app/storage/documents
+      - hf_cache:/home/appuser/.cache/huggingface
+    # Alembic owns the schema from Phase 3 onward — migrations run before
+    # the server starts so the stack works from `docker compose up` alone.
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
       qdrant:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
@@ -75,14 +132,15 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        # Build-time only (baked into the compiled JS bundle by Vite) —
+        # the backend's public URL, never a secret. Override for a
+        # deployment where the backend isn't reachable at localhost:8000
+        # from the browser (e.g. VITE_API_URL=https://api.example.com).
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     restart: unless-stopped
-    environment:
-      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
-    volumes:
-      - ./frontend/src:/app/src
-      - ./frontend/index.html:/app/index.html
+      - "${FRONTEND_PORT:-5173}:80"
     depends_on:
       - backend
 
@@ -90,3 +148,5 @@ volumes:
   postgres_data:
   redis_data:
   qdrant_data:
+  document_storage:
+  hf_cache:

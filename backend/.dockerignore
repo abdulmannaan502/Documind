@@ -6,3 +6,5 @@ venv/
 tests/
 .env
 *.egg-info/
+storage/
+alembic/versions/__pycache__/

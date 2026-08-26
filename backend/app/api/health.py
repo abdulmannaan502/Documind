@@ -1,15 +1,12 @@
-"""Health check endpoint(s)."""
+"""Backwards-compatible root-level health endpoint.
+
+Phase 0 exposed GET /health directly (no version prefix). Phase 1 moves
+the canonical endpoint to GET /api/v1/health but keeps this one working
+so any existing callers (load balancers, uptime checks) don't break.
+"""
 from fastapi import APIRouter
 
+from app.api.v1.health import health_check
+
 router = APIRouter(tags=["health"])
-
-
-@router.get("/health")
-def health_check() -> dict:
-    """Liveness probe. Returns 200 with a static payload if the process is up.
-
-    Intentionally has no dependencies on the database, cache, or vector
-    store yet — those readiness checks will be added as those integrations
-    are implemented in later phases.
-    """
-    return {"status": "healthy"}
+router.add_api_route("/health", health_check, methods=["GET"])

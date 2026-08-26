@@ -1,5 +1,5 @@
 .PHONY: help up down build logs ps \
-        backend-install backend-run backend-test \
+        backend-install backend-run backend-test backend-init-db backend-migrate backend-migration backend-seed-user \
         frontend-install frontend-dev frontend-build \
         clean
 
@@ -33,6 +33,18 @@ backend-run: ## Run the backend dev server locally
 
 backend-test: ## Run backend tests
 	cd backend && pytest -v
+
+backend-init-db: ## Quick create_all() for a disposable local/test DB — NOT for staging/production, use backend-migrate
+	cd backend && python -m app.db.init_db
+
+backend-migrate: ## Apply all Alembic migrations (the authoritative schema mechanism)
+	cd backend && alembic upgrade head
+
+backend-migration: ## Autogenerate a new Alembic migration from model changes; usage: make backend-migration name="add foo"
+	cd backend && alembic revision --autogenerate -m "$(name)"
+
+backend-seed-user: ## Create a development user; usage: make backend-seed-user email=dev@example.com password="a-fine-password"
+	cd backend && python scripts/seed_dev_user.py --email "$(email)" --password "$(password)"
 
 ## --- Frontend (local, without Docker) ---
 

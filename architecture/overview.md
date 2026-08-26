@@ -2,71 +2,122 @@
 
 ## Status
 
-Phase 0 (project foundation). Only a health-checked FastAPI backend and a
-placeholder React frontend exist today; everything below describes the
-**target** architecture this repository will grow into.
+Full-stack: a React/Vite/TypeScript frontend (served via nginx in
+production) on top of a FastAPI backend covering authentication,
+document ingestion, hybrid retrieval, cross-encoder reranking, and
+grounded RAG generation with citations. Document-level ownership is
+enforced as a database query predicate at every layer — including
+inside the dense/lexical retrieval queries themselves — so unauthorized
+content never reaches fusion, reranking, or generation, not just gets
+filtered out of an API response. See
+[README.md](../README.md#3-architecture) for the full request-flow
+diagram and [`ARCHITECTURE_AUDIT.md`](../ARCHITECTURE_AUDIT.md) for a
+point-in-time audit of exactly what's implemented vs. not.
 
-## Target request flow
+## Actual request flow
 
 ```
-                         ┌─────────────────────┐
-                         │   React / Vite SPA   │
-                         └──────────┬───────────┘
-                                    │ HTTPS (JSON)
-                                    ▼
-                         ┌─────────────────────┐
-                         │   FastAPI backend    │
-                         │  (api / core / db)   │
-                         └──────────┬───────────┘
-                     ┌──────────────┼──────────────────┐
-                     ▼              ▼                  ▼
-             ┌───────────────┐ ┌──────────┐   ┌──────────────────┐
-             │  PostgreSQL   │ │  Redis   │   │  Celery worker(s) │
-             │ (metadata,    │ │ (cache + │   │  (ingestion:      │
-             │  permissions, │ │  broker) │   │  parse → chunk →  │
-             │  full-text)   │ └────┬─────┘   │  embed)           │
-             └───────────────┘      │         └─────────┬─────────┘
-                                     └───────────────────┘
-                                                │
-                                                ▼
-                                       ┌─────────────────┐
-                                       │     Qdrant       │
-                                       │ (vector store)   │
-                                       └─────────────────┘
+Browser
+   │
+   ▼
+Frontend (React/Vite/TS, nginx-served static build in production)
+   │  Bearer JWT on every request
+   ▼
+FastAPI backend
+  CORS → RequestLogging → SecurityHeaders middleware
+  /api/v1/{auth, documents, indexing, search, ask, health}
+   │
+  get_current_active_user (JWT validation)
+   │
+  ┌────────────┬──────────────────┬───────────────────┬──────────────┐
+  ▼            ▼                  ▼                    ▼              ▼
+AuthService  IngestionService  IndexingService   RetrievalService   RAGService
+              (synchronous:                       (dense + lexical
+               parse → chunk →                     + RRF + reranker,
+               persist, owner-                      owner-filtered
+               filtered)                             at the query level)
+   │            │                  │                    │              │
+   ▼            ▼                  ▼                    ▼              ▼
+users        documents/        document_chunks     Qdrant search    OpenAI
+(Postgres)   pages/chunks      .embedding_status    + Postgres FTS   chat.completions
+              (Postgres)        (Postgres,           (dense +
+                                 synchronous          lexical)
+                                 embed + Qdrant
+                                 upsert on
+                                 POST /index)
 ```
 
-## Query-time pipeline (future)
+**Indexing is synchronous, not queued.** `POST /documents/{id}/index`
+blocks until embedding generation and the Qdrant upsert both finish and
+returns the final result directly. Redis and a Celery app scaffold
+(`workers/celery_app.py`) exist in the repository and in
+`docker-compose.yml`, but **no code path uses either today** — there is
+no background task queue. This is a deliberate, disclosed gap (see
+README § Known Limitations), not an oversight; wiring async ingestion
+through Celery is the natural next step if upload/indexing latency ever
+becomes a real product problem.
 
-1. **Dense retrieval** — embed the query, search Qdrant for nearest chunks.
-2. **Keyword retrieval** — BM25 / PostgreSQL full-text search over the same
-   chunks.
-3. **Hybrid fusion** — combine dense + keyword results (e.g. reciprocal
-   rank fusion).
-4. **Reranking** — cross-encoder reranker reorders the fused candidates.
-5. **Generation** — an LLM (behind a provider abstraction) generates a
-   grounded answer constrained to the retrieved evidence.
-6. **Citation** — each claim in the answer is linked back to the exact
-   document/page/section it came from.
+## Query-time retrieval pipeline (implemented, not aspirational)
+
+1. **Dense retrieval** — embed the query (`BAAI/bge-small-en-v1.5`),
+   search Qdrant, resolve hits against PostgreSQL, filtering by
+   `Document.owner_id` in the same query.
+2. **Lexical retrieval** — PostgreSQL native full-text search
+   (`websearch_to_tsquery` against a GIN-indexed generated `tsvector`
+   column), also owner-filtered in the query.
+3. **Hybrid fusion** — Reciprocal Rank Fusion (`RRF_K`, default 60)
+   merges the two rankings by rank position, not raw score magnitude
+   (the two scoring systems aren't on comparable scales).
+4. **Reranking** — a local cross-encoder (`BAAI/bge-reranker-base`)
+   rescores the fused candidate pool (`RERANK_CANDIDATE_K`, default 20).
+5. **Context building** — the top `GENERATION_CONTEXT_K` results are
+   selected, capped at `MAX_CONTEXT_CHARS`, and assigned stable
+   `[1]`, `[2]`, ... citation ids.
+6. **Generation** — `OpenAIGenerationProvider` is called with a fixed
+   system prompt (instruction-hierarchy prompt-injection defense) and
+   the assembled context; if step 5 produced zero entries, generation is
+   skipped entirely and a fixed "insufficient information" answer is
+   returned instead.
+7. **Citations** — built directly from the real `ContextEntry` objects
+   produced in step 5, never parsed from or generated by the model's
+   answer text.
 
 ## Backend module layout
 
-`backend/app/` is organized by concern rather than by feature, so each
-layer can grow independently:
+| Module | Responsibility |
+| --- | --- |
+| `api/` | HTTP routers — thin, delegate to services; `deps.py` is the dependency-injection hub |
+| `auth/` | Registration, login, token issuance |
+| `core/` | Config, security (password/JWT), errors, logging, rate/concurrency limiting |
+| `db/` | SQLAlchemy engine/session, model registry |
+| `models/` | ORM models: `User`, `Document`, `DocumentPage`, `DocumentChunk` |
+| `schemas/` | Pydantic request/response DTOs |
+| `ingestion/` | Upload validation, parsing, chunking, checksum dedup |
+| `indexing/` | Embedding + Qdrant upsert orchestration |
+| `embedding/` | `EmbeddingProvider` abstraction (real `sentence-transformers` + fake) |
+| `retrieval/` | Dense/lexical retrievers, RRF fusion, `RetrievalService` |
+| `reranking/` | `Reranker` abstraction (real cross-encoder + fake) |
+| `generation/` | `RAGService`, `ContextBuilder`, `PromptBuilder`, OpenAI provider |
+| `evaluation/` | Independent, decoupled retrieval/citation evaluation — never imported by the API |
+| `services/storage/`, `services/vectorstore/` | Local filesystem and Qdrant abstractions |
+
+## Frontend module layout
 
 | Module | Responsibility |
 | --- | --- |
-| `api/` | HTTP routers — thin, delegate to `services/` |
-| `core/` | Configuration, logging, cross-cutting concerns |
-| `db/` | SQLAlchemy engine/session, migrations |
-| `models/` | SQLAlchemy ORM models |
-| `schemas/` | Pydantic request/response DTOs |
-| `services/` | Business logic orchestration |
-| `ingestion/` | Document parsing, chunking, embedding generation |
-| `retrieval/` | Dense/keyword/hybrid search, reranking |
-| `generation/` | LLM provider abstraction, prompting, citations |
+| `api/` | One typed axios client (`client.ts`) + per-resource functions (`auth.ts`, `documents.ts`, ...) |
+| `context/` | `AuthContext` (session state, JWT storage), `ToastContext` |
+| `components/ui/` | Design-system primitives (Button, Card, Badge, Dialog, loading/empty/error states) |
+| `layouts/` | `AppShell` (sidebar/topbar, responsive), `AuthLayout` |
+| `pages/` | One component per route: Login, Register, Dashboard, Documents, DocumentDetail, Search, Ask, Settings |
+| `types/` | TypeScript types mirrored 1:1 from the backend's actual Pydantic schemas |
 
 ## Deployment
 
-Every service (frontend, backend, worker, PostgreSQL, Qdrant, Redis) runs
-as its own container under Docker Compose for local development. See the
-root `docker-compose.yml`.
+Every service (frontend, backend, PostgreSQL, Qdrant, Redis) runs as its
+own container under Docker Compose. The frontend image is a multi-stage
+build (Node compiles the Vite app, nginx serves the static output) with
+its own SPA-routing and security-header configuration
+(`frontend/nginx.conf`). `docker compose up --build` starts the complete
+stack; migrations run automatically as part of the backend container's
+startup command. See the root `docker-compose.yml` and README §§ 8–10.

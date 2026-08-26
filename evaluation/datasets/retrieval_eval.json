@@ -1,0 +1,66 @@
+{
+  "corpus_fixture": "backend/tests/fixtures/eval_corpus.md",
+  "description": "Deterministic small evaluation set for DocuMind retrieval. Queries are deliberately phrased with lower lexical overlap than the source text, to give dense/lexical/RRF/reranked stages room to actually differ. See app/evaluation/dataset.py for how expected_section is resolved to real chunk ids after the corpus fixture is indexed.",
+  "queries": [
+    {
+      "id": "q1",
+      "query": "How much time off do employees get each year?",
+      "expected_section": "Leave Policy",
+      "description": "paraphrase of leave allowance"
+    },
+    {
+      "id": "q2",
+      "query": "Can unused vacation days roll over to the next year?",
+      "expected_section": "Leave Policy",
+      "description": "paraphrase of leave carryover"
+    },
+    {
+      "id": "q3",
+      "query": "What proof is needed to get money back for a purchase?",
+      "expected_section": "Expense Policy",
+      "description": "paraphrase of receipt requirement"
+    },
+    {
+      "id": "q4",
+      "query": "How soon must I file for reimbursement after spending money?",
+      "expected_section": "Expense Policy",
+      "description": "paraphrase of reimbursement deadline"
+    },
+    {
+      "id": "q5",
+      "query": "Does the company block outside access to its internal network?",
+      "expected_section": "Network Security",
+      "description": "paraphrase of firewall policy"
+    },
+    {
+      "id": "q6",
+      "query": "Is encryption required on company computers?",
+      "expected_section": "Device Security",
+      "description": "paraphrase of laptop encryption requirement"
+    },
+    {
+      "id": "q7",
+      "query": "What happens when a new employee joins the company?",
+      "expected_section": "Onboarding",
+      "description": "paraphrase of onboarding process"
+    },
+    {
+      "id": "q8",
+      "query": "How often is my work formally evaluated?",
+      "expected_section": "Performance Reviews",
+      "description": "paraphrase of review cadence"
+    },
+    {
+      "id": "q9",
+      "query": "How many days a week can I work from home?",
+      "expected_section": "Remote Work",
+      "description": "paraphrase of remote work allowance"
+    },
+    {
+      "id": "q10",
+      "query": "What travel class is standard for business flights?",
+      "expected_section": "Travel Policy",
+      "description": "paraphrase of flight booking class"
+    }
+  ]
+}

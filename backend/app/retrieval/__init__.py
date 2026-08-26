@@ -1,6 +1,8 @@
 """
-Retrieval pipeline.
+Hybrid retrieval pipeline.
 
-Reserved for a future phase: dense vector search (Qdrant), keyword/BM25
-search, hybrid fusion, and cross-encoder reranking will live here.
+DenseRetriever (Qdrant, via EmbeddingProvider) and LexicalRetriever
+(PostgreSQL full-text search) are independent and independently
+testable; RetrievalService coordinates them and RRFFusion combines their
+results. Cross-encoder reranking is reserved for a later phase.
 """

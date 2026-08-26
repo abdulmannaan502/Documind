@@ -1,57 +1,46 @@
-import { useEffect, useState } from "react";
-
-type HealthState = "checking" | "online" | "offline";
-
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+import { Navigate, Route, BrowserRouter, Routes } from "react-router-dom";
+import { AuthProvider } from "./context/AuthContext";
+import { ToastProvider } from "./context/ToastContext";
+import { Toaster } from "./components/Toaster";
+import { ProtectedRoute } from "./components/ProtectedRoute";
+import { AppShell } from "./layouts/AppShell";
+import { LoginPage } from "./pages/LoginPage";
+import { RegisterPage } from "./pages/RegisterPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { DocumentsPage } from "./pages/DocumentsPage";
+import { DocumentDetailPage } from "./pages/DocumentDetailPage";
+import { SearchPage } from "./pages/SearchPage";
+import { AskPage } from "./pages/AskPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
 
 function App() {
-  const [health, setHealth] = useState<HealthState>("checking");
-
-  useEffect(() => {
-    let cancelled = false;
-
-    fetch(`${API_URL}/health`)
-      .then((res) => (res.ok ? setStatus("online") : setStatus("offline")))
-      .catch(() => setStatus("offline"));
-
-    function setStatus(status: HealthState) {
-      if (!cancelled) setHealth(status);
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const badgeColor =
-    health === "online"
-      ? "bg-emerald-500"
-      : health === "offline"
-        ? "bg-red-500"
-        : "bg-amber-400";
-
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-6">
-      <div className="max-w-xl w-full text-center space-y-6">
-        <h1 className="text-4xl font-semibold tracking-tight">DocuMind</h1>
-        <p className="text-slate-400">
-          Enterprise document intelligence &amp; retrieval-augmented generation platform.
-        </p>
+    <BrowserRouter>
+      <ToastProvider>
+        <AuthProvider>
+          <Routes>
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
 
-        <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900 px-4 py-2 text-sm">
-          <span className={`h-2 w-2 rounded-full ${badgeColor}`} />
-          <span>
-            Backend API:{" "}
-            {health === "checking" ? "checking..." : health}
-          </span>
-        </div>
+            <Route element={<ProtectedRoute />}>
+              <Route element={<AppShell />}>
+                <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/documents" element={<DocumentsPage />} />
+                <Route path="/documents/:id" element={<DocumentDetailPage />} />
+                <Route path="/search" element={<SearchPage />} />
+                <Route path="/ask" element={<AskPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+              </Route>
+            </Route>
 
-        <p className="text-xs text-slate-600">
-          Phase 0 — project foundation. Ingestion, retrieval, and generation
-          are not implemented yet.
-        </p>
-      </div>
-    </div>
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+          <Toaster />
+        </AuthProvider>
+      </ToastProvider>
+    </BrowserRouter>
   );
 }
 

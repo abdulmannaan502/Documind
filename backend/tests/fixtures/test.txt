@@ -1,0 +1,13 @@
+DocuMind Test Document
+
+This is the first paragraph of a plain text fixture used for parser and
+chunker unit tests. It contains a reasonable amount of filler text so
+that chunking behavior can be exercised meaningfully rather than trivially.
+
+This is the second paragraph. It is separated from the first by a blank
+line, which the text parser treats as a paragraph boundary. Paragraph
+boundaries should be preserved by the chunker wherever possible, rather
+than being split arbitrarily in the middle of a sentence or a word.
+
+This is the third and final paragraph, included so that there are at
+least three distinct logical units of text for tests to assert against.
